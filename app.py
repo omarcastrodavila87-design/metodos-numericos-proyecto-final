@@ -48,7 +48,8 @@ def mostrar(fig):
 def tabla(df, formato="{:.8g}", alto=None):
     # height=None provoca StreamlitInvalidHeightError en versiones nuevas: solo se pasa si hay un valor.
     kw = {"height": int(alto)} if alto else {}
-    st.dataframe(df.style.format(formato, na_rep=""), hide_index=True, **kw)
+    numericas = df.select_dtypes("number").columns      # las columnas de texto (p. ej. "fórmula") no llevan formato numérico
+    st.dataframe(df.style.format({c: formato for c in numericas}, na_rep=""), hide_index=True, **kw)
 
 
 def lista(pasos):
