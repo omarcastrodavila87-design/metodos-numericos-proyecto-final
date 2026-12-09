@@ -1,5 +1,5 @@
-"""SignalLab Numérico — segundo avance (Métodos Numéricos), FIEE-UNMSM.
-Dos módulos: Interpolación (Lagrange o Newton, y spline cúbico) y Raíces."""
+"""SignalLab Numérico — Métodos Numéricos, FIEE-UNMSM (2026).
+Módulos: Interpolación, Raíces, Derivación, Integración (Simpson 1/3) y EDO (Runge-Kutta 4)."""
 from pathlib import Path
 
 import numpy as np
@@ -12,10 +12,23 @@ st.set_page_config(page_title="SignalLab Numérico · FIEE-UNMSM", page_icon="�
 import estilo
 import resolucion as rs
 from interpolacion import lagrange, newton, spline_cubico, diferencias_divididas
-from raices import biseccion, newton_raphson, secante, raices_en_tabla, compilar_funcion
+from raices import (biseccion, newton_raphson, secante, raices_en_tabla,
+                    compilar_funcion, compilar_expresion)
+from derivacion import derivada_central
+from integracion import simpson13, simpson13_funcion
+from edo import rk4
+
+AUTORES = "Omar Esteban Castro Davila · Carlos Alejandro Añamuro Quispe"
+DOCENTE = "Josué Miranda"
+CURSO = "Métodos Numéricos"
+ANIO = "2026"
 
 estilo.aplicar_fondo()
-estilo.banner("SignalLab Numérico", "Interpolación y raíces sobre datos tabulados · curso Métodos Numéricos")
+estilo.banner(
+    "SignalLab Numérico",
+    "Interpolación, raíces, derivación, integración y ecuaciones diferenciales · curso Métodos Numéricos",
+    ficha=(f"<b>Hecho por:</b> {AUTORES}<br>"
+           f"<b>Docente:</b> {DOCENTE} · <b>Curso:</b> {CURSO} · <b>Año:</b> {ANIO}"))
 
 
 def datos_ejemplo():
@@ -33,7 +46,9 @@ def mostrar(fig):
 
 
 def tabla(df, formato="{:.8g}", alto=None):
-    st.dataframe(df.style.format(formato, na_rep=""), hide_index=True, height=alto)
+    # height=None provoca StreamlitInvalidHeightError en versiones nuevas: solo se pasa si hay un valor.
+    kw = {"height": int(alto)} if alto else {}
+    st.dataframe(df.style.format(formato, na_rep=""), hide_index=True, **kw)
 
 
 def lista(pasos):
@@ -75,7 +90,12 @@ with st.sidebar:
         st.caption(f"Se omitieron {len(df) - len(datos)} filas con valores vacíos.")
     mostrar_res = st.checkbox("Mostrar resolución paso a paso", value=True)
 
-tab_int, tab_raiz = st.tabs(["Interpolación", "Raíces"])
+    st.divider()
+    st.caption("**Hecho por:**  \n" + AUTORES.replace(" · ", "  \n"))
+    st.caption(f"**Docente:** {DOCENTE}  \n**Curso:** {CURSO}  \n**Año:** {ANIO}")
+
+tab_int, tab_raiz, tab_der, tab_integ, tab_edo = st.tabs(
+    ["Interpolación", "Raíces", "Derivación", "Integración", "EDO (RK4)"])
 
 # ============================== Pestaña Interpolación ==============================
 with tab_int:
@@ -177,20 +197,20 @@ with tab_raiz:
             try:
                 if met == "Bisección":
                     c1, c2 = st.columns(2)
-                    a = c1.number_input("a", value=1.0, step=0.1, format="%g")
-                    b = c2.number_input("b", value=2.0, step=0.1, format="%g")
+                    a = c1.number_input("a", value=1.0, step=0.1, format="%g", key="r_a")
+                    b = c2.number_input("b", value=2.0, step=0.1, format="%g", key="r_b")
                     r, filas, ok = biseccion(f, a, b, tol)
                     cols, puntos = ["k", "a", "b", "xm", "f(xm)", "error"], [a, b]
                     pasos = lambda: rs.pasos_biseccion(f, a, b, filas, tol, ok, r)
                 elif met == "Newton-Raphson":
-                    x0 = st.number_input("x0", value=1.5, step=0.1, format="%g")
+                    x0 = st.number_input("x0", value=1.5, step=0.1, format="%g", key="r_nx0")
                     r, filas, ok = newton_raphson(f, x0, tol=tol)
                     cols, puntos = ["k", "x_k", "f(x_k)", "f'(x_k)", "x_k+1", "error"], [x0]
                     pasos = lambda: rs.pasos_newton_raphson(f, filas, tol, ok, r)
                 else:
                     c1, c2 = st.columns(2)
-                    x0 = c1.number_input("x0", value=1.0, step=0.1, format="%g")
-                    x1 = c2.number_input("x1", value=2.0, step=0.1, format="%g")
+                    x0 = c1.number_input("x0", value=1.0, step=0.1, format="%g", key="r_sx0")
+                    x1 = c2.number_input("x1", value=2.0, step=0.1, format="%g", key="r_sx1")
                     r, filas, ok = secante(f, x0, x1, tol)
                     cols, puntos = ["k", "x_k-1", "x_k", "x_k+1", "f(x_k+1)", "error"], [x0, x1]
                     pasos = lambda: rs.pasos_secante(f, filas, tol, ok, r)
@@ -217,3 +237,152 @@ with tab_raiz:
                         lista(pasos())
                     st.caption("Tabla de iteraciones")
                     tabla(pd.DataFrame(filas, columns=cols).astype({"k": int}), "{:.10g}")
+
+# ============================== Pestaña Derivación ==============================
+with tab_der:
+    st.latex(r"f'(x_i)\approx\frac{y_{i+1}-y_{i-1}}{2h}\quad\text{(diferencia central)}")
+    fuente_d = st.radio("Origen", ["Datos tabulados", "Función f(x) escrita"], horizontal=True, key="d_fuente")
+
+    if fuente_d.startswith("Datos"):
+        try:
+            d, tipo = derivada_central(x, y)
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7, 5), sharex=True)
+            ax1.plot(x, y, "o-", color="#1f5fa8", label=cy)
+            ax1.set_ylabel(cy); ax1.grid(alpha=0.3); ax1.legend()
+            ax2.plot(x, d, "s-", color="#c8102e", label=f"d{cy}/d{cx}")
+            ax2.axhline(0, color="gray", lw=0.8)
+            ax2.set_xlabel(cx); ax2.set_ylabel("derivada"); ax2.grid(alpha=0.3); ax2.legend()
+            mostrar(fig)
+            st.caption("Derivada en cada punto (los extremos usan una fórmula de 3 puntos)")
+            tabla(pd.DataFrame({cx: x, cy: y, "f′(x)": d, "fórmula": tipo}), "{:.8g}")
+            if mostrar_res:
+                st.markdown("#### Resolución resumida")
+                i = st.selectbox("Punto a detallar", list(range(len(x))), index=min(1, len(x) - 1),
+                                 format_func=lambda k: f"x = {x[k]:g}", key="d_punto")
+                lista(rs.pasos_derivada(x, y, i, d))
+    else:
+        texto = st.text_input("f(x) =", "sin(x)", key="d_texto", help="Ejemplos: x**3, exp(-x)*cos(x)")
+        try:
+            fd = compilar_funcion(texto)
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            c1, c2 = st.columns(2)
+            x0 = c1.number_input("x₀", value=1.0, step=0.1, format="%g", key="d_x0")
+            h = c2.select_slider("Paso h", options=[1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6], value=1e-4,
+                                 format_func=lambda v: f"{v:.0e}", key="d_h")
+            d0 = (fd(x0 + h) - fd(x0 - h)) / (2 * h)
+            if not np.isfinite(d0):
+                st.error("La derivada no es finita en ese punto. Prueba con otro x₀ o revisa f(x).")
+            else:
+                st.success(f"f′({x0:g}) ≈ {d0:.10g}")
+                xs = np.linspace(x0 - 2, x0 + 2, 400)
+                fig, ax = plt.subplots(figsize=(7, 3.6))
+                ax.plot(xs, fd(xs), color="#1f5fa8", label="f(x)")
+                ax.plot(xs, fd(x0) + d0 * (xs - x0), "--", color="#c8102e", label="recta tangente")
+                ax.scatter([x0], [fd(x0)], color="black", zorder=3)
+                ax.set_xlabel("x"); ax.set_ylabel("f(x)"); ax.grid(alpha=0.3); ax.legend()
+                mostrar(fig)
+                if mostrar_res:
+                    st.markdown("#### Resolución resumida")
+                    lista(rs.pasos_derivada_funcion(fd, x0, h, d0))
+
+# ============================== Pestaña Integración ==============================
+with tab_integ:
+    st.latex(r"I\approx\frac{h}{3}\Big[y_0+4\sum y_{\text{impar}}+2\sum y_{\text{par}}+y_n\Big]")
+    fuente_i = st.radio("Origen", ["Datos tabulados", "Función f(x) escrita"], horizontal=True, key="i_fuente")
+
+    if fuente_i.startswith("Datos"):
+        i0, i1 = st.select_slider("Intervalo de integración (en x)", options=list(range(len(x))),
+                                  value=(0, len(x) - 1), format_func=lambda k: f"{x[k]:g}", key="i_rango")
+        xi, yi = x[i0:i1 + 1], y[i0:i1 + 1]
+        try:
+            I, info = simpson13(xi, yi)
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            st.success(f"∫ {cy} d{cx} desde {xi[0]:g} hasta {xi[-1]:g} ≈ {I:.8g}")
+            fig, ax = plt.subplots(figsize=(7, 3.6))
+            ax.plot(xi, yi, "o-", color="#1f5fa8", label=cy)
+            ax.fill_between(xi, yi, alpha=0.25, color="#1f5fa8")
+            ax.axhline(0, color="gray", lw=0.8)
+            ax.set_xlabel(cx); ax.set_ylabel(cy); ax.grid(alpha=0.3); ax.legend()
+            mostrar(fig)
+            if mostrar_res:
+                st.markdown("#### Resolución resumida")
+                lista(rs.pasos_simpson(info, I))
+            st.caption("Coeficientes de Simpson 1/3")
+            tabla(rs.tabla_simpson(info), "{:.8g}")
+    else:
+        texto = st.text_input("f(x) =", "x**2", key="i_texto", help="Ejemplos: sin(x), exp(-x**2)")
+        try:
+            fi = compilar_funcion(texto)
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            c1, c2, c3 = st.columns(3)
+            a = c1.number_input("a", value=0.0, step=0.5, format="%g", key="i_a")
+            b = c2.number_input("b", value=2.0, step=0.5, format="%g", key="i_b")
+            n = c3.number_input("n (par)", value=10, min_value=2, step=2, key="i_n")
+            try:
+                I, info = simpson13_funcion(fi, a, b, int(n))
+            except ValueError as e:
+                st.error(str(e))
+            else:
+                if not np.isfinite(I):
+                    st.error("La integral no es finita. Revisa f(x) y el intervalo.")
+                else:
+                    st.success(f"∫ f(x) dx desde {a:g} hasta {b:g} ≈ {I:.10g}")
+                    xs = np.linspace(a, b, 400)
+                    fig, ax = plt.subplots(figsize=(7, 3.6))
+                    ax.plot(xs, fi(xs), color="#1f5fa8", label="f(x)")
+                    ax.fill_between(xs, fi(xs), alpha=0.25, color="#1f5fa8")
+                    ax.scatter(info["x"], info["y"], color="black", zorder=3, s=14, label="nodos")
+                    ax.axhline(0, color="gray", lw=0.8)
+                    ax.set_xlabel("x"); ax.set_ylabel("f(x)"); ax.grid(alpha=0.3); ax.legend()
+                    mostrar(fig)
+                    if mostrar_res:
+                        st.markdown("#### Resolución resumida")
+                        lista(rs.pasos_simpson(info, I))
+                    st.caption("Coeficientes de Simpson 1/3")
+                    tabla(rs.tabla_simpson(info), "{:.8g}", alto=300)
+
+# ================================ Pestaña EDO ================================
+with tab_edo:
+    st.latex(r"y'=f(x,y),\quad y_{n+1}=y_n+\frac{h}{6}\,(k_1+2k_2+2k_3+k_4)")
+    texto = st.text_input("f(x, y) =", "-2*y + x", key="e_texto",
+                          help="Usa x e y. Ejemplos: -0.5*y, x - y, y*(1 - y)")
+    try:
+        fe = compilar_expresion(texto, ("x", "y"))
+    except ValueError as e:
+        st.error(str(e))
+    else:
+        c1, c2, c3, c4 = st.columns(4)
+        x0 = c1.number_input("x₀", value=0.0, step=0.5, format="%g", key="e_x0")
+        y0 = c2.number_input("y(x₀)", value=1.0, step=0.5, format="%g", key="e_y0")
+        xf = c3.number_input("x final", value=2.0, step=0.5, format="%g", key="e_xf")
+        h = c4.number_input("Paso h", value=0.1, min_value=1e-6, step=0.05, format="%g", key="e_h")
+        try:
+            xs, ys, filas, h_usado = rk4(fe, x0, y0, h, xf)
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            st.success(f"y({xf:g}) ≈ {ys[-1]:.10g}   (h usado = {h_usado:.6g}, {len(xs) - 1} pasos)")
+            if abs(h_usado - h) > 1e-12:
+                st.caption(f"El paso se ajustó de {h:g} a {h_usado:.6g} para llegar exactamente a x = {xf:g}.")
+            fig, ax = plt.subplots(figsize=(7, 3.6))
+            ax.plot(xs, ys, "o-", ms=3, color="#1f5fa8", label="RK4")
+            ax.set_xlabel("x"); ax.set_ylabel("y"); ax.grid(alpha=0.3); ax.legend()
+            mostrar(fig)
+            if mostrar_res:
+                st.markdown("#### Resolución resumida")
+                lista(rs.pasos_rk4(filas, h_usado))
+            st.caption("Tabla de pasos")
+            tabla(pd.DataFrame(filas, columns=["n", "xₙ", "yₙ", "k₁", "k₂", "k₃", "k₄"]).astype({"n": int}),
+                  "{:.8g}", alto=300)
+
+estilo.pie(f"SignalLab Numérico · {CURSO} · Docente: {DOCENTE} · "
+           f"Hecho por {AUTORES} · {ANIO}")
